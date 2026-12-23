@@ -91,4 +91,6 @@ pub enum DataKey {
     Grant(u64),
     /// Term record by (grant id, term index).
     Term(u64, u32),
+    /// (token, amount) of one term in a multi-token grant.
+    TermAsset(u64, u32),
 }

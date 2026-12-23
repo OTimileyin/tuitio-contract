@@ -240,7 +240,8 @@ impl TuitionEscrow {
         }
 
         let payout = RegistryClient::new(&env, &config.registry).payout_of(&grant.institution);
-        Self::pay(&env, &grant.token, &payout, grant.term_amount);
+        let (token_id, amount) = Self::term_asset(&env, grant_id, term_index, &grant);
+            Self::pay(&env, &token_id, &payout, amount);
 
         term.status = TermStatus::Released;
         Self::put_term(&env, grant_id, term_index, &term);
@@ -250,7 +251,7 @@ impl TuitionEscrow {
             grant_id,
             term_index,
             payout,
-            amount: grant.term_amount,
+            amount: Self::term_asset(&env, grant_id, term_index, &grant).1,
         }
         .publish(&env);
         Ok(())
@@ -306,7 +307,8 @@ impl TuitionEscrow {
                 _ => continue,
             };
 
-            Self::pay(&env, &grant.token, &payout, grant.term_amount);
+            let (token_id, amount) = Self::term_asset(&env, grant_id, term_index, &grant);
+            Self::pay(&env, &token_id, &payout, amount);
             term.status = TermStatus::Released;
             Self::put_term(&env, grant_id, term_index, &term);
             Self::advance(&env, grant_id, &mut grant);
@@ -315,7 +317,7 @@ impl TuitionEscrow {
                 grant_id,
                 term_index,
                 payout,
-                amount: grant.term_amount,
+                amount: Self::term_asset(&env, grant_id, term_index, &grant).1,
             }
             .publish(&env);
             released += 1;
@@ -380,16 +382,18 @@ impl TuitionEscrow {
 
         if release {
             let payout = RegistryClient::new(&env, &config.registry).payout_of(&grant.institution);
-            Self::pay(&env, &grant.token, &payout, grant.term_amount);
+            let (token_id, amount) = Self::term_asset(&env, grant_id, term_index, &grant);
+            Self::pay(&env, &token_id, &payout, amount);
             term.status = TermStatus::Released;
         } else {
-            Self::pay(&env, &grant.token, &grant.sponsor, grant.term_amount);
+            let (token_id, amount) = Self::term_asset(&env, grant_id, term_index, &grant);
+            Self::pay(&env, &token_id, &grant.sponsor, amount);
             term.status = TermStatus::Refunded;
             events::TermRefunded {
                 grant_id,
                 term_index,
                 sponsor: grant.sponsor.clone(),
-                amount: grant.term_amount,
+                amount: Self::term_asset(&env, grant_id, term_index, &grant).1,
             }
             .publish(&env);
         }
@@ -400,7 +404,7 @@ impl TuitionEscrow {
             grant_id,
             term_index,
             released: release,
-            amount: grant.term_amount,
+            amount: Self::term_asset(&env, grant_id, term_index, &grant).1,
         }
         .publish(&env);
         Ok(())
@@ -427,13 +431,15 @@ impl TuitionEscrow {
         }
 
         let remaining_terms = grant.terms_total - grant.next_term;
-        let refund = grant
-            .term_amount
-            .checked_mul(i128::from(remaining_terms))
-            .ok_or(EscrowError::Overflow)?;
-
-        if refund > 0 {
-            Self::pay(&env, &grant.token, &grant.sponsor, refund);
+        // One transfer per term, since each may use its own token. `refund`
+        // counts the grant's first token only.
+        let mut refund: i128 = 0;
+        for term_index in grant.next_term..grant.terms_total {
+            let (token_id, amount) = Self::term_asset(&env, grant_id, term_index, &grant);
+            Self::pay(&env, &token_id, &grant.sponsor, amount);
+            if token_id == grant.token {
+                refund = refund.checked_add(amount).ok_or(EscrowError::Overflow)?;
+            }
         }
 
         grant.status = GrantStatus::Cancelled;
@@ -479,6 +485,75 @@ impl TuitionEscrow {
 
         Self::bump_instance(&env);
         Ok(pruned)
+    }
+
+    /// Creates a grant in which term `i` holds `amounts[i]` of `tokens[i]`.
+    /// The grant record shows the first term's token and amount.
+    ///
+    /// Authorises: `sponsor`.
+    pub fn create_multi_token_grant(
+        env: Env,
+        sponsor: Address,
+        beneficiary: Address,
+        institution: Address,
+        tokens: Vec<Address>,
+        amounts: Vec<i128>,
+    ) -> Result<u64, EscrowError> {
+        sponsor.require_auth();
+        let config = Self::config(&env)?;
+        if tokens.is_empty() || tokens.len() != amounts.len() {
+            return Err(EscrowError::InvalidTermCount);
+        }
+        if amounts.iter().any(|a| a <= 0) {
+            return Err(EscrowError::InvalidAmount);
+        }
+        if !RegistryClient::new(&env, &config.registry).is_verified(&institution) {
+            return Err(EscrowError::InstitutionNotVerified);
+        }
+
+        let grant_id = Self::next_grant_id(env.clone());
+        for (i, (token_id, amount)) in tokens.iter().zip(amounts.iter()).enumerate() {
+            token::TokenClient::new(&env, &token_id).transfer(
+                &sponsor,
+                env.current_contract_address(),
+                &amount,
+            );
+            let key = DataKey::TermAsset(grant_id, i as u32);
+            env.storage().persistent().set(&key, &(token_id, amount));
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);
+        }
+
+        let grant = Grant {
+            sponsor: sponsor.clone(),
+            beneficiary: beneficiary.clone(),
+            institution: institution.clone(),
+            token: tokens.get_unchecked(0),
+            term_amount: amounts.get_unchecked(0),
+            terms_total: tokens.len(),
+            next_term: 0,
+            status: GrantStatus::Active,
+            created_at: env.ledger().timestamp(),
+        };
+        Self::put_grant(&env, grant_id, &grant);
+        env.storage()
+            .instance()
+            .set(&DataKey::NextGrantId, &(grant_id + 1));
+        Self::bump_instance(&env);
+
+        events::GrantCreated {
+            grant_id,
+            sponsor,
+            institution,
+            beneficiary,
+            token: grant.token,
+            term_amount: grant.term_amount,
+            terms_total: grant.terms_total,
+            total_funded: grant.term_amount,
+        }
+        .publish(&env);
+        Ok(grant_id)
     }
 
     // ----- views ------------------------------------------------------------
@@ -563,10 +638,16 @@ impl TuitionEscrow {
         if grant.status != GrantStatus::Active {
             return Ok(0);
         }
-        grant
-            .term_amount
-            .checked_mul(i128::from(grant.terms_total - grant.next_term))
-            .ok_or(EscrowError::Overflow)
+        // Amounts in different tokens cannot be added, so this counts the
+        // grant's first token only.
+        let mut locked: i128 = 0;
+        for term_index in grant.next_term..grant.terms_total {
+            let (token_id, amount) = Self::term_asset(&env, grant_id, term_index, &grant);
+            if token_id == grant.token {
+                locked = locked.checked_add(amount).ok_or(EscrowError::Overflow)?;
+            }
+        }
+        Ok(locked)
     }
 
     pub fn get_config(env: Env) -> Result<Config, EscrowError> {
@@ -645,6 +726,13 @@ impl TuitionEscrow {
         env.storage()
             .persistent()
             .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);
+    }
+
+    fn term_asset(env: &Env, grant_id: u64, term_index: u32, grant: &Grant) -> (Address, i128) {
+        env.storage()
+            .persistent()
+            .get(&DataKey::TermAsset(grant_id, term_index))
+            .unwrap_or((grant.token.clone(), grant.term_amount))
     }
 
     fn pay(env: &Env, token_id: &Address, to: &Address, amount: i128) {
