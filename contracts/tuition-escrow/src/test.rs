@@ -1018,7 +1018,10 @@ fn partial_release_pays_part_then_the_remainder() {
 
     f.escrow.release_partial(&grant_id, &0, &part);
     assert_eq!(f.token.balance(&f.school_payout), part);
-    assert_eq!(f.escrow.locked_amount(&grant_id), TERM_AMOUNT * i128::from(TERMS) - part);
+    assert_eq!(
+        f.escrow.locked_amount(&grant_id),
+        TERM_AMOUNT * i128::from(TERMS) - part
+    );
 
     f.escrow.release_term(&grant_id, &0);
     assert_eq!(f.token.balance(&f.school_payout), TERM_AMOUNT);
@@ -1033,5 +1036,8 @@ fn partial_release_is_refused_early_or_for_the_whole_term() {
 
     f.advance(WINDOW + 1);
     assert!(f.escrow.try_release_partial(&grant_id, &0, &0).is_err());
-    assert!(f.escrow.try_release_partial(&grant_id, &0, &TERM_AMOUNT).is_err());
+    assert!(f
+        .escrow
+        .try_release_partial(&grant_id, &0, &TERM_AMOUNT)
+        .is_err());
 }

@@ -240,7 +240,12 @@ impl TuitionEscrow {
         }
 
         let payout = RegistryClient::new(&env, &config.registry).payout_of(&grant.institution);
-        Self::pay(&env, &grant.token, &payout, Self::owed(&env, grant_id, term_index, &grant));
+        Self::pay(
+            &env,
+            &grant.token,
+            &payout,
+            Self::owed(&env, grant_id, term_index, &grant),
+        );
 
         term.status = TermStatus::Released;
         Self::put_term(&env, grant_id, term_index, &term);
@@ -306,7 +311,12 @@ impl TuitionEscrow {
                 _ => continue,
             };
 
-            Self::pay(&env, &grant.token, &payout, Self::owed(&env, grant_id, term_index, &grant));
+            Self::pay(
+                &env,
+                &grant.token,
+                &payout,
+                Self::owed(&env, grant_id, term_index, &grant),
+            );
             term.status = TermStatus::Released;
             Self::put_term(&env, grant_id, term_index, &term);
             Self::advance(&env, grant_id, &mut grant);
@@ -380,10 +390,20 @@ impl TuitionEscrow {
 
         if release {
             let payout = RegistryClient::new(&env, &config.registry).payout_of(&grant.institution);
-            Self::pay(&env, &grant.token, &payout, Self::owed(&env, grant_id, term_index, &grant));
+            Self::pay(
+                &env,
+                &grant.token,
+                &payout,
+                Self::owed(&env, grant_id, term_index, &grant),
+            );
             term.status = TermStatus::Released;
         } else {
-            Self::pay(&env, &grant.token, &grant.sponsor, Self::owed(&env, grant_id, term_index, &grant));
+            Self::pay(
+                &env,
+                &grant.token,
+                &grant.sponsor,
+                Self::owed(&env, grant_id, term_index, &grant),
+            );
             term.status = TermStatus::Refunded;
             events::TermRefunded {
                 grant_id,
