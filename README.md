@@ -150,3 +150,7 @@ contracts are **unaudited** — see [SECURITY.md](SECURITY.md).
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+## Threat model
+
+See the [threat model](docs/pages/threat-model.md) for every privileged action and its limits.
