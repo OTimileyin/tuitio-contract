@@ -481,6 +481,69 @@ impl TuitionEscrow {
         Ok(pruned)
     }
 
+    /// Stores a reusable term structure and returns its id.
+    ///
+    /// Authorises: `owner`.
+    pub fn create_template(
+        env: Env,
+        owner: Address,
+        term_amount: i128,
+        terms_total: u32,
+    ) -> Result<u64, EscrowError> {
+        owner.require_auth();
+        Self::config(&env)?;
+        if term_amount <= 0 {
+            return Err(EscrowError::InvalidAmount);
+        }
+        if terms_total == 0 {
+            return Err(EscrowError::InvalidTermCount);
+        }
+        let id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextTemplateId)
+            .unwrap_or(0);
+        let key = DataKey::Template(id);
+        env.storage()
+            .persistent()
+            .set(&key, &(term_amount, terms_total));
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);
+        env.storage()
+            .instance()
+            .set(&DataKey::NextTemplateId, &(id + 1));
+        Self::bump_instance(&env);
+        Ok(id)
+    }
+
+    /// [`Self::create_grant`] with the amount and term count of a template.
+    ///
+    /// Authorises: `sponsor`.
+    pub fn create_grant_from_template(
+        env: Env,
+        sponsor: Address,
+        beneficiary: Address,
+        institution: Address,
+        token_id: Address,
+        template_id: u64,
+    ) -> Result<u64, EscrowError> {
+        let (term_amount, terms_total): (i128, u32) = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Template(template_id))
+            .ok_or(EscrowError::TemplateNotFound)?;
+        Self::create_grant(
+            env,
+            sponsor,
+            beneficiary,
+            institution,
+            token_id,
+            term_amount,
+            terms_total,
+        )
+    }
+
     // ----- views ------------------------------------------------------------
 
     pub fn get_grant(env: Env, grant_id: u64) -> Result<Grant, EscrowError> {

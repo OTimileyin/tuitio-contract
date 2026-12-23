@@ -91,4 +91,7 @@ pub enum DataKey {
     Grant(u64),
     /// Term record by (grant id, term index).
     Term(u64, u32),
+    NextTemplateId,
+    /// (term_amount, terms_total) by template id.
+    Template(u64),
 }
