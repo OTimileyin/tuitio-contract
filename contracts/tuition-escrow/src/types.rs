@@ -91,4 +91,6 @@ pub enum DataKey {
     Grant(u64),
     /// Term record by (grant id, term index).
     Term(u64, u32),
+    /// Amount already claimed from a term by partial release.
+    Claimed(u64, u32),
 }

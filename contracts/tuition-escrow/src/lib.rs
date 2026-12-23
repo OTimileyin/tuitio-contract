@@ -240,7 +240,7 @@ impl TuitionEscrow {
         }
 
         let payout = RegistryClient::new(&env, &config.registry).payout_of(&grant.institution);
-        Self::pay(&env, &grant.token, &payout, grant.term_amount);
+        Self::pay(&env, &grant.token, &payout, Self::owed(&env, grant_id, term_index, &grant));
 
         term.status = TermStatus::Released;
         Self::put_term(&env, grant_id, term_index, &term);
@@ -250,7 +250,7 @@ impl TuitionEscrow {
             grant_id,
             term_index,
             payout,
-            amount: grant.term_amount,
+            amount: Self::owed(&env, grant_id, term_index, &grant),
         }
         .publish(&env);
         Ok(())
@@ -306,7 +306,7 @@ impl TuitionEscrow {
                 _ => continue,
             };
 
-            Self::pay(&env, &grant.token, &payout, grant.term_amount);
+            Self::pay(&env, &grant.token, &payout, Self::owed(&env, grant_id, term_index, &grant));
             term.status = TermStatus::Released;
             Self::put_term(&env, grant_id, term_index, &term);
             Self::advance(&env, grant_id, &mut grant);
@@ -315,7 +315,7 @@ impl TuitionEscrow {
                 grant_id,
                 term_index,
                 payout,
-                amount: grant.term_amount,
+                amount: Self::owed(&env, grant_id, term_index, &grant),
             }
             .publish(&env);
             released += 1;
@@ -380,16 +380,16 @@ impl TuitionEscrow {
 
         if release {
             let payout = RegistryClient::new(&env, &config.registry).payout_of(&grant.institution);
-            Self::pay(&env, &grant.token, &payout, grant.term_amount);
+            Self::pay(&env, &grant.token, &payout, Self::owed(&env, grant_id, term_index, &grant));
             term.status = TermStatus::Released;
         } else {
-            Self::pay(&env, &grant.token, &grant.sponsor, grant.term_amount);
+            Self::pay(&env, &grant.token, &grant.sponsor, Self::owed(&env, grant_id, term_index, &grant));
             term.status = TermStatus::Refunded;
             events::TermRefunded {
                 grant_id,
                 term_index,
                 sponsor: grant.sponsor.clone(),
-                amount: grant.term_amount,
+                amount: Self::owed(&env, grant_id, term_index, &grant),
             }
             .publish(&env);
         }
@@ -400,7 +400,7 @@ impl TuitionEscrow {
             grant_id,
             term_index,
             released: release,
-            amount: grant.term_amount,
+            amount: Self::owed(&env, grant_id, term_index, &grant),
         }
         .publish(&env);
         Ok(())
@@ -431,6 +431,7 @@ impl TuitionEscrow {
             .term_amount
             .checked_mul(i128::from(remaining_terms))
             .ok_or(EscrowError::Overflow)?;
+        // The current term is Pending here, so it has no partial claims.
 
         if refund > 0 {
             Self::pay(&env, &grant.token, &grant.sponsor, refund);
@@ -479,6 +480,55 @@ impl TuitionEscrow {
 
         Self::bump_instance(&env);
         Ok(pruned)
+    }
+
+    /// Pays part of an attested term once its dispute window has elapsed. The
+    /// rest stays locked and settles through the usual paths, so `amount` must
+    /// be less than what is still owed.
+    ///
+    /// Authorises: the grant's `institution`.
+    pub fn release_partial(
+        env: Env,
+        grant_id: u64,
+        term_index: u32,
+        amount: i128,
+    ) -> Result<(), EscrowError> {
+        let config = Self::config(&env)?;
+        let grant = Self::get_grant_or_err(&env, grant_id)?;
+        grant.institution.require_auth();
+        Self::require_active(&grant)?;
+        Self::require_in_range(&grant, term_index)?;
+
+        let term = Self::load_term(&env, grant_id, term_index);
+        if term.status != TermStatus::Attested {
+            return Err(EscrowError::TermNotAttested);
+        }
+        if env.ledger().timestamp() < term.release_after {
+            return Err(EscrowError::DisputeWindowOpen);
+        }
+        let owed = Self::owed(&env, grant_id, term_index, &grant);
+        if amount <= 0 || amount >= owed {
+            return Err(EscrowError::InvalidAmount);
+        }
+
+        let payout = RegistryClient::new(&env, &config.registry).payout_of(&grant.institution);
+        Self::pay(&env, &grant.token, &payout, amount);
+        let key = DataKey::Claimed(grant_id, term_index);
+        env.storage()
+            .persistent()
+            .set(&key, &(grant.term_amount - owed + amount));
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);
+
+        events::TermPartiallyReleased {
+            grant_id,
+            term_index,
+            payout,
+            amount,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     // ----- views ------------------------------------------------------------
@@ -563,10 +613,12 @@ impl TuitionEscrow {
         if grant.status != GrantStatus::Active {
             return Ok(0);
         }
-        grant
+        let locked = grant
             .term_amount
             .checked_mul(i128::from(grant.terms_total - grant.next_term))
-            .ok_or(EscrowError::Overflow)
+            .ok_or(EscrowError::Overflow)?;
+        let claimed = grant.term_amount - Self::owed(&env, grant_id, grant.next_term, &grant);
+        Ok(locked - claimed)
     }
 
     pub fn get_config(env: Env) -> Result<Config, EscrowError> {
@@ -645,6 +697,16 @@ impl TuitionEscrow {
         env.storage()
             .persistent()
             .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);
+    }
+
+    /// What a term still owes after any partial claims.
+    fn owed(env: &Env, grant_id: u64, term_index: u32, grant: &Grant) -> i128 {
+        let claimed: i128 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Claimed(grant_id, term_index))
+            .unwrap_or(0);
+        grant.term_amount - claimed
     }
 
     fn pay(env: &Env, token_id: &Address, to: &Address, amount: i128) {
