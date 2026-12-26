@@ -42,4 +42,8 @@ pub enum EscrowError {
     BatchTooLarge = 18,
     /// An evidence hash was empty or exceeded `MAX_EVIDENCE_HASH_LEN`.
     InvalidEvidenceHash = 19,
+    /// No template exists under the supplied id.
+    TemplateNotFound = 20,
+    /// The configured maximum batch size was zero or above the allowed ceiling.
+    InvalidBatchSize = 21,
 }

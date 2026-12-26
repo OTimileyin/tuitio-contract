@@ -42,6 +42,8 @@ pub struct Config {
     pub registry: Address,
     /// Seconds a sponsor has to dispute after an attestation.
     pub dispute_window: u64,
+    /// Maximum number of grants processed by a single batched call.
+    pub max_batch_size: u32,
 }
 
 /// A sponsor's commitment to fund one student at one institution.
@@ -90,10 +92,15 @@ pub struct Term {
     pub evidence_hash: Option<String>,
 }
 
+/// Contract version reported by [`crate::TuitionEscrow::version`].
+pub const CONTRACT_VERSION: &str = "0.1.0";
+
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
     Config,
+    /// Semver version stored at initialization so it survives upgrades.
+    Version,
     /// Next grant id to allocate.
     NextGrantId,
     /// Grant record by id.
@@ -104,6 +111,15 @@ pub enum DataKey {
     BeneficiaryGrants(Address),
     /// (token, amount) of one term in a multi-token grant.
     TermAsset(u64, u32),
+    /// Set for a grant created with per-term tokens. Its absence means every
+    /// term pays the grant's own token and amount, which lets a reader price
+    /// the whole grant without opening each term.
+    MultiToken(u64),
+    /// Amount already claimed from a term by partial release.
+    Claimed(u64, u32),
+    NextTemplateId,
+    /// (term_amount, terms_total) by template id.
+    Template(u64),
 }
 
 /// Maximum accepted length for an evidence hash, in bytes.
