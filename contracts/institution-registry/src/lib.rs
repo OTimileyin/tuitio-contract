@@ -44,6 +44,24 @@ pub struct InstitutionRegistry;
 #[contractimpl]
 impl InstitutionRegistry {
     /// Sets the registry administrator. Callable once.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+let admin = Address::generate(&env);
+client.initialize(&admin);
+assert_eq!(client.admin(), admin);
+```
+"#
+    )]
     pub fn initialize(env: Env, admin: Address) -> Result<(), RegistryError> {
         if env.storage().instance().has(&DataKey::Admin) {
             return Err(RegistryError::AlreadyInitialized);
@@ -66,6 +84,33 @@ impl InstitutionRegistry {
     /// and cannot receive tuition until the admin verifies it.
     ///
     /// Authorises: `caller`.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+let school = Address::generate(&env);
+let payout = Address::generate(&env);
+client.register(
+    &school,
+    &payout,
+    &String::from_str(&env, "Kigali Technical College"),
+    &String::from_str(&env, "RW"),
+);
+assert_eq!(client.count(), 1);
+assert!(!client.is_verified(&school)); // starts Pending
+```
+"#
+    )]
     pub fn register(
         env: Env,
         caller: Address,
@@ -126,6 +171,28 @@ impl InstitutionRegistry {
     /// Promotes a `Pending` or `Suspended` institution to `Verified`.
     ///
     /// Authorises: registry admin.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let school = Address::generate(&env);
+# let payout = Address::generate(&env);
+# client.register(&school, &payout, &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
+client.verify(&school);
+assert!(client.is_verified(&school));
+```
+"#
+    )]
     pub fn verify(env: Env, institution: Address) -> Result<(), RegistryError> {
         Self::require_admin(&env)?;
         let mut record = Self::load(&env, &institution)?;
@@ -146,6 +213,32 @@ impl InstitutionRegistry {
     /// Does not affect grants already escrowed against it.
     ///
     /// Authorises: registry admin.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::{Address as _, Ledger as _}, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let school = Address::generate(&env);
+# let payout = Address::generate(&env);
+# client.register(&school, &payout, &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
+# client.verify(&school);
+client.suspend(&school);
+// Suspension takes effect once its one-day timelock has passed.
+assert!(client.is_verified(&school));
+env.ledger().with_mut(|l| l.timestamp += 86_400);
+assert!(!client.is_verified(&school));
+```
+"#
+    )]
     pub fn suspend(env: Env, institution: Address) -> Result<(), RegistryError> {
         Self::require_admin(&env)?;
         let mut record = Self::load(&env, &institution)?;
@@ -171,6 +264,30 @@ impl InstitutionRegistry {
     /// auditors only observe real custody changes.
     ///
     /// Authorises: the institution's own `admin` address.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let school = Address::generate(&env);
+# let payout = Address::generate(&env);
+# client.register(&school, &payout, &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
+# client.verify(&school);
+let new_payout = Address::generate(&env);
+client.update_payout(&school, &new_payout);
+assert_eq!(client.payout_of(&school), new_payout);
+```
+"#
+    )]
     pub fn update_payout(
         env: Env,
         institution: Address,
@@ -244,6 +361,26 @@ impl InstitutionRegistry {
     /// Proposing again overwrites any outstanding invitation.
     ///
     /// Authorises: current registry admin.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+let next = Address::generate(&env);
+client.propose_admin(&next);
+assert_eq!(client.pending_admin(), Some(next));
+```
+"#
+    )]
     pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), RegistryError> {
         let current = Self::require_admin(&env)?;
         env.storage()
@@ -262,6 +399,27 @@ impl InstitutionRegistry {
     /// Withdraws an outstanding handover.
     ///
     /// Authorises: current registry admin.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let next = Address::generate(&env);
+# client.propose_admin(&next);
+client.cancel_admin_proposal();
+assert_eq!(client.pending_admin(), None);
+```
+"#
+    )]
     pub fn cancel_admin_proposal(env: Env) -> Result<(), RegistryError> {
         let current = Self::require_admin(&env)?;
         let pending = Self::pending_or_err(&env)?;
@@ -279,6 +437,27 @@ impl InstitutionRegistry {
     /// Completes a handover started by [`InstitutionRegistry::propose_admin`].
     ///
     /// Authorises: the proposed admin.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let next = Address::generate(&env);
+# client.propose_admin(&next);
+client.accept_admin();
+assert_eq!(client.admin(), next);
+```
+"#
+    )]
     pub fn accept_admin(env: Env) -> Result<(), RegistryError> {
         let pending = Self::pending_or_err(&env)?;
         pending.require_auth();
@@ -301,12 +480,56 @@ impl InstitutionRegistry {
     }
 
     /// Returns the full institution record.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let school = Address::generate(&env);
+# let payout = Address::generate(&env);
+# client.register(&school, &payout, &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
+let record = client.get_institution(&school);
+assert_eq!(record.payout, payout);
+```
+"#
+    )]
     pub fn get_institution(env: Env, institution: Address) -> Result<Institution, RegistryError> {
         Self::load(&env, &institution)
     }
 
     /// Returns the payout address, but only for a `Verified` institution.
     /// The escrow uses this so a suspended school cannot be paid.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let school = Address::generate(&env);
+# let payout = Address::generate(&env);
+# client.register(&school, &payout, &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
+# client.verify(&school);
+assert_eq!(client.payout_of(&school), payout);
+```
+"#
+    )]
     pub fn payout_of(env: Env, institution: Address) -> Result<Address, RegistryError> {
         let record = Self::load(&env, &institution)?;
         if record.status != InstitutionStatus::Verified {
@@ -318,6 +541,29 @@ impl InstitutionRegistry {
     /// True only when the institution exists and is `Verified`.
     /// Returns `false` rather than erroring for unknown addresses so callers
     /// can use it as a plain predicate.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let school = Address::generate(&env);
+# let payout = Address::generate(&env);
+# client.register(&school, &payout, &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
+assert!(!client.is_verified(&school));
+client.verify(&school);
+assert!(client.is_verified(&school));
+```
+"#
+    )]
     pub fn is_verified(env: Env, institution: Address) -> bool {
         match Self::load(&env, &institution) {
             Ok(record) => {
@@ -343,6 +589,27 @@ impl InstitutionRegistry {
     ///
     /// `limit` is clamped to [`MAX_PAGE`] so one call cannot exceed the
     /// ledger's read budget.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let school = Address::generate(&env);
+# let payout = Address::generate(&env);
+# client.register(&school, &payout, &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
+assert_eq!(client.list(&0, &10).len(), 1);
+```
+"#
+    )]
     pub fn list(env: Env, start: u32, limit: u32) -> Vec<Address> {
         let total: u32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
         let mut page = Vec::new(&env);
@@ -365,11 +632,50 @@ impl InstitutionRegistry {
     }
 
     /// Number of institutions ever registered, verified or not.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+# let school = Address::generate(&env);
+# let payout = Address::generate(&env);
+# client.register(&school, &payout, &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
+assert_eq!(client.count(), 1);
+```
+"#
+    )]
     pub fn count(env: Env) -> u32 {
         env.storage().instance().get(&DataKey::Count).unwrap_or(0)
     }
 
     /// Current registry administrator.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+assert_eq!(client.admin(), admin);
+```
+"#
+    )]
     pub fn admin(env: Env) -> Result<Address, RegistryError> {
         env.storage()
             .instance()
@@ -379,6 +685,24 @@ impl InstitutionRegistry {
 
     /// Address with an outstanding invitation to take over administration,
     /// or `None` when no handover is in flight.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = r#"
+# Example
+
+```
+# use institution_registry::{InstitutionRegistry, InstitutionRegistryClient};
+# use soroban_sdk::{testutils::Address as _, Address, Env, String};
+# let env = Env::default();
+# env.mock_all_auths();
+# let id = env.register(InstitutionRegistry, ());
+# let client = InstitutionRegistryClient::new(&env, &id);
+# let admin = Address::generate(&env);
+# client.initialize(&admin);
+assert_eq!(client.pending_admin(), None);
+```
+"#
+    )]
     pub fn pending_admin(env: Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::PendingAdmin)
     }

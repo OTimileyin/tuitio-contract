@@ -21,6 +21,10 @@ python3 scripts/generate_api_reference.py --check
 python3 scripts/verify_wasm_hashes.py --build-source --fetch-onchain
 ```
 
+The `justfile` and `Makefile` wrap the common workflows (`just check` /
+`make check` runs the three checks above plus the wasm build; `just` or
+`make` alone lists every target).
+
 All checks must pass before a PR is reviewable. The last command needs network
 access to Stellar testnet RPC; CI runs it on every pull request.
 
@@ -50,6 +54,20 @@ Deployment happens automatically after a pull request merges into `main`. Do not
 commit addresses by hand. See
 [docs/pages/ci-and-deployments.md](docs/pages/ci-and-deployments.md) for the
 required secrets, local deployment steps, and recovery procedures.
+
+## Dependency and artifact size policy
+
+Pin every registry or Git dependency in `Cargo.toml` to one exact version with
+the `=` prefix, and commit `Cargo.lock` so transitive versions and checksums
+remain reproducible. CI checks direct dependency requirements. Keep
+`soroban-sdk` default features disabled in production dependencies; enable
+`testutils` only in dev-dependencies. Contracts should remain `no_std` and use
+Soroban SDK values for contract data rather than introducing general-purpose
+heap allocations. The release profile already enables size optimization,
+stripping, LTO, and a single codegen unit.
+Measure deployable artifacts with `stellar contract build`, as CI does; it
+reports the post-optimization WASM size rather than the larger raw Cargo
+artifact.
 
 ## Workflow
 
